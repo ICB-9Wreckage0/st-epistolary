@@ -2581,7 +2581,7 @@ function downloadText(name, text) {
 
 // 一键备份：what = 'all'（信件 + 设置）| 'archive'（只要信件）| 'settings'（只要设置）
 function exportBackup(what = 'all', { includeKey = false } = {}) {
-    const pack = buildBackup({ archive: store.archive, settings: settings(), what, includeKey, version: '0.60.0' });
+    const pack = buildBackup({ archive: store.archive, settings: settings(), what, includeKey, version: '0.60.1' });
     downloadText(backupFileName(what), JSON.stringify(pack, null, 2));
     return pack;
 }
