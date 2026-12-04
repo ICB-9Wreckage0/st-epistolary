@@ -48,6 +48,7 @@ const DEFAULT_SETTINGS = {
     detectArrival: true,     // 剧情里（包括 AI 的思考）写到收信人收到信、转交人动了信，就自动处理
     animations: true,        // 寄信封缄、收信拆信动画
     fab: true,               // 屏幕上的悬浮按钮
+    manuscript: { author: '', folder: '文章', style: 'grid' }, // 「写稿」：写信人（空着=自动猜）、放进哪个文件夹、纸条样子
     postbox: true,           // 右下角的书信簿提醒
     postboxMin: false,       // 提醒收成一个小圆片
     myNoteStyles: [],        // 存下来的纸条样子 [{ id, desc, word, base }]
@@ -119,6 +120,7 @@ function settings() {
         delivery: { ...DEFAULT_SETTINGS.delivery, ...(cur.delivery || {}) },
         memory: { ...DEFAULT_SETTINGS.memory, ...(cur.memory || {}) },
         backup: { ...DEFAULT_SETTINGS.backup, ...(cur.backup || {}) },
+        manuscript: { ...DEFAULT_SETTINGS.manuscript, ...(cur.manuscript || {}) },
     };
     const mem = all[MODULE].memory;
     if (!['first', 'every', 'off'].includes(mem.when)) mem.when = mem.auto === false ? 'off' : 'first';
@@ -2579,7 +2581,7 @@ function downloadText(name, text) {
 
 // 一键备份：what = 'all'（信件 + 设置）| 'archive'（只要信件）| 'settings'（只要设置）
 function exportBackup(what = 'all', { includeKey = false } = {}) {
-    const pack = buildBackup({ archive: store.archive, settings: settings(), what, includeKey, version: '0.58.0' });
+    const pack = buildBackup({ archive: store.archive, settings: settings(), what, includeKey, version: '0.59.0' });
     downloadText(backupFileName(what), JSON.stringify(pack, null, 2));
     return pack;
 }

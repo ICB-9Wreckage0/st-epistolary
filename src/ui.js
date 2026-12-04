@@ -564,6 +564,8 @@ export class UI {
                 <div class="epi-nl-chips">
                     <button class="epi-pick ${nk === 'letter' ? 'active' : ''}" data-act="nl-kind" data-kind="letter" title="装进信封、封口、寄出去的信">✉ 信</button>
                     <button class="epi-pick ${nk === 'note' ? 'active' : ''}" data-act="nl-kind" data-kind="note" title="没有信封、火漆和邮票：当面递过去、夹在门缝里、压在杯子底下">🗒 便条 / 纸条</button>
+                    <button class="epi-pick" data-act="ms-new" title="${esc(this.manuscriptTip())}">📝 写稿</button>
+                    <button class="epi-pick" data-act="ms-import" title="选一个或几个 .txt 文件，按“写稿”的设定新建，正文就是文件内容">📄 导入 txt 稿件</button>
                 </div></div>
             ${seen.size ? `<div class="epi-nl-row"><span class="epi-nl-k">接着写</span><div class="epi-nl-chips">${[...seen.values()].map(x => `<button class="epi-pick epi-pick-pair" data-act="nl-pair" data-a="${esc(x.a)}" data-r="${esc(x.r.join('、'))}">${esc(x.a)} → ${esc(x.r.join('、'))}</button>`).join('')}</div></div>` : ''}
             <div class="epi-nl-row"><span class="epi-nl-k">以谁的身份写</span>
@@ -691,7 +693,7 @@ export class UI {
                     <div class="epi-card-top">
                         ${l.code ? `<button class="epi-chip epi-code" data-act="copy-code" data-code="${esc(l.code)}" title="点一下复制暗号">${esc(l.code)}</button>` : ''}
                         ${isNote(l) ? `<span class="epi-chip epi-note-chip" title="便条 / 纸条：没有信封">🗒 ${esc(noteWord(l))}</span>` : ''}
-                        <b>${esc(l.author || '？')} → ${esc(l.recipients.join('、') || '？')}</b>
+                        <b>${esc(l.author || '？')}${l.recipients.length ? ` → ${esc(l.recipients.join('、'))}` : ''}</b>
                         <span class="epi-muted">${esc(l.writtenAt || ((l.events || []).map(e => e.date).filter(Boolean).sort()[0] ? `剧情里 ${(l.events || []).map(e => e.date).filter(Boolean).sort()[0]}` : ''))}</span>
                         ${isNote(l) ? '' : this.quickDeliveryHtml(l)}
                         ${ex && l.delivery?.status === 'transit' ? `<span class="epi-chip epi-transit">📮 在途 · ${esc(this.etaText(l))}</span>` : ''}
@@ -749,6 +751,9 @@ export class UI {
             ${this.kindTabs()}
             <div class="epi-toolbar">
                 <button class="menu_button" data-act="new">${this.kindView() === 'note' ? '🗒 写新纸条' : '✎ 写新信'}</button>
+                <button class="menu_button" data-act="ms-new" title="${esc(this.manuscriptTip())}">📝 写稿</button>
+                <button class="menu_button" data-act="ms-import" title="选一个或几个 .txt 文件，按“写稿”的设定新建，正文就是文件内容">📄 导入 txt 稿件</button>
+                <input type="file" id="epi-ms-file" accept=".txt,text/plain" multiple hidden>
                 <button class="menu_button" data-act="import-open" title="把聊天里已经写出来的信，逐字存进档案">📥 从聊天记录找信</button>
                 <input class="text_pole epi-search" data-act="search" placeholder="搜索人名、关键词、正文…" value="${esc(this.search)}">
                 <span class="epi-muted">${letters.length} ${this.kindView() === 'note' ? '张' : '封'}</span>
@@ -919,7 +924,7 @@ export class UI {
             this.draftIsNew = true;
         }
         // 信头：哪些是自动填的（AI 可以覆盖），哪些是用户自己改过的（不动）
-        this.lhAuto = new Set(id ? [] : HEAD_FIELDS.filter(k => !(k === 'author' && opts.author) && !(k === 'recipients' && opts.recipients?.length)));
+        this.lhAuto = new Set(id || opts.manuscript ? [] : HEAD_FIELDS.filter(k => !(k === 'author' && opts.author) && !(k === 'recipients' && opts.recipients?.length)));
         this.lhAI = new Set();
         this.draftTravel = null;
         this.headFilled = false;
@@ -927,7 +932,80 @@ export class UI {
         this.fontTouched = false;
         this.presetLang = '';
         this.show('edit');
-        if (!id && this.hooks.hasChat() && this.hooks.getSettings().autoFill !== false) this.aiFillHead({ auto: true });
+        if (!id && !opts.manuscript && this.hooks.hasChat() && this.hooks.getSettings().autoFill !== false) this.aiFillHead({ auto: true });
+    }
+
+    // ===== 写稿：纸条 · 稿纸 · 没有收信人 · 放进「文章」文件夹 =====
+    manuscriptPreset() {
+        const s = this.hooks.getSettings().manuscript || {};
+        const folder = String(s.folder || '文章').trim() || '文章';
+        let author = String(s.author || '').trim();
+        if (!author) {
+            // 没在设置里填：用这个文件夹里没写收信人的稿子最常见的写信人
+            const n = {};
+            for (const l of this.viewLetters()) if ((l.folder || '') === folder && !(l.recipients || []).length && l.author) n[l.author] = (n[l.author] || 0) + 1;
+            author = Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || this.hooks.getUserName?.() || '';
+        }
+        return { author, folder, style: s.style || 'grid' };
+    }
+
+    manuscriptTip() {
+        const p = this.manuscriptPreset();
+        return `新建一份稿子：${(NOTE_STYLES[p.style] || NOTE_STYLES.grid).label}，写信人 ${p.author || '（你）'}，没有收信人，放进「${p.folder}」。在设置 → 写稿里可以改`;
+    }
+
+    // 按“写稿”的设定开一份新稿；body / title 来自导入的 txt
+    startManuscript({ body = '', title = '' } = {}) {
+        const p = this.manuscriptPreset();
+        addFolder(this.archive, p.folder);
+        this.draft = null; this.nl = null; this.draftDirty = false;
+        this.closeReader?.();
+        this.startEdit(null, { kind: 'note', author: p.author, recipients: [], folder: p.folder, folderPicked: true, manuscript: true });
+        const d = this.draft;
+        d.appearance = { ...(d.appearance || {}), noteStyle: p.style };
+        d.recipients = [];
+        d.folder = p.folder;
+        if (title) d.title = title;
+        if (body) { d.body = body; resegment(d); this.draftDirty = true; }
+        this.show('edit');
+    }
+
+    // 读 txt：先按 UTF-8，认不出来再按 GBK（Windows 记事本的中文旧格式）
+    async readTxt(file) {
+        const buf = await file.arrayBuffer();
+        let text;
+        try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+        catch { try { text = new TextDecoder('gb18030').decode(buf); } catch { text = new TextDecoder('utf-8').decode(buf); } }
+        return text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+    }
+
+    async importManuscripts(files) {
+        const list = [...(files || [])].filter(f => /\.txt$/i.test(f.name) || f.type === 'text/plain');
+        if (!list.length) { toastr?.info('只能导入 .txt 文件'); return; }
+        const titleOf = f => f.name.replace(/\.txt$/i, '').trim();
+        if (list.length === 1) {
+            if (this.draftDirty && !confirm('当前这封信有未保存的修改，放弃修改、导入这份稿子吗？')) return;
+            const body = await this.readTxt(list[0]);
+            if (!body.trim()) { toastr?.info('这个文件是空的'); return; }
+            this.startManuscript({ body, title: titleOf(list[0]) });
+            toastr?.success('已经放进新稿里，看一眼再点保存', `导入「${titleOf(list[0])}」`);
+            return;
+        }
+        // 好几个：直接一份份存好
+        const p = this.manuscriptPreset();
+        addFolder(this.archive, p.folder);
+        let n = 0;
+        for (const f of list) {
+            const body = await this.readTxt(f);
+            if (!body.trim()) continue;
+            createLetter(this.archive, { ...(this.hooks.scopeFields?.() || {}), kind: 'note', status: this.expert ? 'draft' : 'unsent', author: p.author, recipients: [], folder: p.folder, title: titleOf(f), body, appearance: { noteStyle: p.style } });
+            n++;
+        }
+        this.store.save();
+        this.hooks.syncWorldBook?.();
+        this.folder = p.folder;
+        this.show('list');
+        toastr?.success(`${n} 份稿子已存进「${p.folder}」`);
     }
 
     // 让 AI 根据剧情和正文填信头（写信人、收信人、日期、地点、语言），并估算路上几天。
@@ -3031,6 +3109,15 @@ ${list}`;
                 ${chk('fab', '屏幕上的悬浮按钮（点一下打开书信簿，按住可以拖到别处）')}
                 ${chk('postbox', '显示右下角的书信簿提醒（到信、在途、转交）', '关掉以后这些提醒都不弹出来；信件的状态照样会更新，在信件列表里看。平时嫌挡可以在提醒上点「— 收起」，收成一个小圆片。')}
                 ${chk('autoBlurb', '保存时自动让 AI 写一句话简介', '默认关。关着的时候简介空着就按“谁哪天写给谁的信”称呼；想要 AI 写，在信头点「✨ AI 概括」。')}
+                <div class="epi-ms-set">
+                    <b>📝 写稿 / 导入 txt 稿件</b><span class="epi-muted">（信件列表上面的按钮。新稿是一张没有收信人的纸条，放进下面的文件夹）</span>
+                    <div class="epi-row">
+                        <label>写信人 <input class="text_pole" data-s="manuscript.author" value="${esc(s.manuscript?.author || '')}" placeholder="${esc(this.manuscriptPreset().author || '空着就自动猜')}"></label>
+                        <label>文件夹 <input class="text_pole" data-s="manuscript.folder" value="${esc(s.manuscript?.folder || '文章')}"></label>
+                        <label>纸 <select class="text_pole" data-s="manuscript.style">${Object.entries(NOTE_STYLES).filter(([k]) => k !== 'custom').map(([k, v]) => `<option value="${k}" ${(s.manuscript?.style || 'grid') === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>
+                    </div>
+                    <span class="epi-muted">写信人空着：用这个文件夹里没写收信人的稿子最常署的名字，一份都没有就用你在酒馆里的名字。</span>
+                </div>
                 ${chk('pageBreaks', '阅读页里分页：在换页的地方画一道线，写着“第 1 张 · 背面”', '关掉以后正文连着显示，不画分页线；写信页下面的字数和张数照常显示。')}
                 <div class="epi-row epi-pagecap" title="写信页下面显示“几张信纸”、阅读页画分页线时，一面大约能写多少。空着就按字号、横竖版自动估（中文约 400 字、外文约 260 词）。写信页下面「纸」旁边也能直接改。">
                     <span>一面信纸大约写</span>
@@ -3740,6 +3827,17 @@ ${list}`;
                 if (this.tab === 'edit' && this.draft) this.commitRaw(this.draft);
                 this.rerenderKeepScroll();
                 break;
+            case 'ms-new':
+                if (this.draftDirty && !confirm('当前这封信有未保存的修改，放弃修改、开一份新稿吗？')) break;
+                this.startManuscript();
+                break;
+            case 'ms-import': {
+                let inp = this.root.querySelector('#epi-ms-file');
+                if (!inp) { inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.txt,text/plain'; inp.multiple = true; inp.hidden = true; inp.id = 'epi-ms-file'; this.root.appendChild(inp); }
+                inp.value = '';
+                inp.click();
+                break;
+            }
             case 'new':
                 if (this.draftDirty && !confirm('当前这封信有未保存的修改，放弃修改、写一封新信吗？')) break;
                 this.draft = null; this.draftDirty = false; this.nl = null;
@@ -4530,6 +4628,10 @@ ${list}`;
             return;
         }
         if (t.id === 'epi-bk-key') { this.bkKey = t.checked; return; }
+        if (t.id === 'epi-ms-file') {
+            if (e.type === 'change' && t.files?.length) { const fs = [...t.files]; t.value = ''; this.importManuscripts(fs); }
+            return;
+        }
         if (t.id === 'epi-import-file') {
             if (e.type === 'change') this.hooks.importFile(t);
             return;
