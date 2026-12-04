@@ -124,6 +124,18 @@ export class UI {
         root.addEventListener('click', e => this.onClick(e));
         root.addEventListener('input', e => this.onInput(e));
         root.addEventListener('change', e => this.onInput(e));
+        // 把 txt 文件拖进信件列表：当稿件导入（写信页里拖进来不管，免得打断写字）
+        const txtFiles = e => [...(e.dataTransfer?.files || [])].filter(f => /\.txt$/i.test(f.name) || f.type === 'text/plain');
+        root.addEventListener('dragover', e => { if (this.tab === 'list' && [...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); root.classList.add('epi-dropping'); } });
+        root.addEventListener('dragleave', e => { if (!root.contains(e.relatedTarget)) root.classList.remove('epi-dropping'); });
+        root.addEventListener('drop', e => {
+            root.classList.remove('epi-dropping');
+            if (this.tab !== 'list') return;
+            const fs = txtFiles(e);
+            if (!fs.length) return;
+            e.preventDefault();
+            this.importManuscripts(fs);
+        });
         root.addEventListener('toggle', e => {
             const sec = e.target?.dataset?.sec;
             if (!sec) return;
@@ -565,7 +577,7 @@ export class UI {
                     <button class="epi-pick ${nk === 'letter' ? 'active' : ''}" data-act="nl-kind" data-kind="letter" title="装进信封、封口、寄出去的信">✉ 信</button>
                     <button class="epi-pick ${nk === 'note' ? 'active' : ''}" data-act="nl-kind" data-kind="note" title="没有信封、火漆和邮票：当面递过去、夹在门缝里、压在杯子底下">🗒 便条 / 纸条</button>
                     <button class="epi-pick" data-act="ms-new" title="${esc(this.manuscriptTip())}">📝 写稿</button>
-                    <button class="epi-pick" data-act="ms-import" title="选一个或几个 .txt 文件，按“写稿”的设定新建，正文就是文件内容">📄 导入 txt 稿件</button>
+                    <button class="epi-pick" data-act="ms-import" title="可以一次选很多个 .txt（按住 Ctrl 或 Shift 多选），每个都按“写稿”的设定直接存好；也可以把 txt 文件拖进信件列表。只选一个时会先打开让你看一眼">📄 导入 txt 稿件（可多选）</button>
                 </div></div>
             ${seen.size ? `<div class="epi-nl-row"><span class="epi-nl-k">接着写</span><div class="epi-nl-chips">${[...seen.values()].map(x => `<button class="epi-pick epi-pick-pair" data-act="nl-pair" data-a="${esc(x.a)}" data-r="${esc(x.r.join('、'))}">${esc(x.a)} → ${esc(x.r.join('、'))}</button>`).join('')}</div></div>` : ''}
             <div class="epi-nl-row"><span class="epi-nl-k">以谁的身份写</span>
@@ -752,7 +764,7 @@ export class UI {
             <div class="epi-toolbar">
                 <button class="menu_button" data-act="new">${this.kindView() === 'note' ? '🗒 写新纸条' : '✎ 写新信'}</button>
                 <button class="menu_button" data-act="ms-new" title="${esc(this.manuscriptTip())}">📝 写稿</button>
-                <button class="menu_button" data-act="ms-import" title="选一个或几个 .txt 文件，按“写稿”的设定新建，正文就是文件内容">📄 导入 txt 稿件</button>
+                <button class="menu_button" data-act="ms-import" title="可以一次选很多个 .txt（按住 Ctrl 或 Shift 多选），每个都按“写稿”的设定直接存好；也可以把 txt 文件拖进信件列表。只选一个时会先打开让你看一眼">📄 导入 txt 稿件（可多选）</button>
                 <input type="file" id="epi-ms-file" accept=".txt,text/plain" multiple hidden>
                 <button class="menu_button" data-act="import-open" title="把聊天里已经写出来的信，逐字存进档案">📥 从聊天记录找信</button>
                 <input class="text_pole epi-search" data-act="search" placeholder="搜索人名、关键词、正文…" value="${esc(this.search)}">
@@ -979,6 +991,17 @@ export class UI {
         return text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\s+$/, '');
     }
 
+    // 导入稿件的暗号：【文件夹-文件名】，文件名去掉 @ 和 - 后面的部分（“长子@E.E.-1890.txt”→【文章-长子】）；重名就加 2、3……
+    manuscriptCode(fileName, folder, taken = new Set()) {
+        const base = String(fileName || '').replace(/\.txt$/i, '').split(/[@＠\-－—]/)[0].replace(/[【】\[\]]/g, '').trim() || '稿';
+        const scope = this.hooks.getScope?.()?.key ?? null;
+        for (const l of Object.values(this.archive.letters)) if (scope == null || (l.scope || '') === scope) taken.add(l.code);
+        let code = `【${folder}-${base}】`;
+        for (let i = 2; taken.has(code); i++) code = `【${folder}-${base}${i}】`;
+        taken.add(code);
+        return code;
+    }
+
     async importManuscripts(files) {
         const list = [...(files || [])].filter(f => /\.txt$/i.test(f.name) || f.type === 'text/plain');
         if (!list.length) { toastr?.info('只能导入 .txt 文件'); return; }
@@ -988,6 +1011,9 @@ export class UI {
             const body = await this.readTxt(list[0]);
             if (!body.trim()) { toastr?.info('这个文件是空的'); return; }
             this.startManuscript({ body, title: titleOf(list[0]) });
+            this.draft.code = this.manuscriptCode(list[0].name, this.manuscriptPreset().folder);
+            this.autoCode = null; // 改写信人也不换掉这个暗号
+            this.show('edit');
             toastr?.success('已经放进新稿里，看一眼再点保存', `导入「${titleOf(list[0])}」`);
             return;
         }
@@ -995,10 +1021,11 @@ export class UI {
         const p = this.manuscriptPreset();
         addFolder(this.archive, p.folder);
         let n = 0;
+        const taken = new Set();
         for (const f of list) {
             const body = await this.readTxt(f);
             if (!body.trim()) continue;
-            createLetter(this.archive, { ...(this.hooks.scopeFields?.() || {}), kind: 'note', status: this.expert ? 'draft' : 'unsent', author: p.author, recipients: [], folder: p.folder, title: titleOf(f), body, appearance: { noteStyle: p.style } });
+            createLetter(this.archive, { ...(this.hooks.scopeFields?.() || {}), kind: 'note', status: this.expert ? 'draft' : 'unsent', author: p.author, recipients: [], folder: p.folder, title: titleOf(f), code: this.manuscriptCode(f.name, p.folder, taken), body, appearance: { noteStyle: p.style } });
             n++;
         }
         this.store.save();

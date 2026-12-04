@@ -1812,3 +1812,4 @@ details.epi-sec-card.epi-sec-off > :not(summary):not(.epi-off-note) { opacity: .
 .epi-ms-set { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; padding: 8px 10px; border: 1px dashed var(--SmartThemeBorderColor, #8886); border-radius: 8px; }
 .epi-ms-set .epi-row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
 .epi-ms-set input.text_pole, .epi-ms-set select.text_pole { display: inline-block; width: auto; min-width: 8em; margin: 0 0 0 4px; }
+#epi-root.epi-dropping { outline: 2px dashed var(--SmartThemeQuoteColor, #e8b86b); outline-offset: -6px; }
