@@ -991,9 +991,9 @@ export class UI {
         return text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\s+$/, '');
     }
 
-    // 导入稿件的暗号：【文件夹-文件名】，文件名去掉 @ 符号本身、再去掉 - 后面的部分（“@@AA三名旅人之葬-独立评论.txt”→【文章-AA三名旅人之葬】）；重名就加 2、3……
+    // 导入稿件的暗号：【文件夹-文件名】，文件名去掉 @ 符号本身、再去掉 - 后面的部分、开头的笔名缩写字母（AA、EE）（“@@AA三名旅人之葬-独立评论.txt”→【文章-三名旅人之葬】）；重名就加 2、3……
     manuscriptCode(fileName, folder, taken = new Set()) {
-        const base = String(fileName || '').replace(/\.txt$/i, '').replace(/[@＠]/g, '').split(/[\-－—]/)[0].replace(/[【】\[\]]/g, '').trim() || '稿';
+        const base = String(fileName || '').replace(/\.txt$/i, '').replace(/[@＠]/g, '').split(/[\-－—]/)[0].replace(/[【】\[\]]/g, '').trim().replace(/^[A-Za-z]{1,4}\s*(?=[^\x00-\x7f])/, '') || '稿';
         const scope = this.hooks.getScope?.()?.key ?? null;
         for (const l of Object.values(this.archive.letters)) if (scope == null || (l.scope || '') === scope) taken.add(l.code);
         let code = `【${folder}-${base}】`;
