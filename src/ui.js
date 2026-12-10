@@ -3168,6 +3168,7 @@ ${list}`;
                 <p class="epi-muted">每整理一封信，调用一次上面设置的 AI 接口。“第一次读时”：这封信在这一轮的回复里出现了还没有记忆的人，才会整理。整理时也会顺便记下信最后放在哪、在谁手里。</p>
                 ${chk('memory.trackEvents', '用暗号读到信的那一轮，让 AI 记下剧情里这封信发生了什么（写好、寄出、收到、读、转交），记进时间线', '同一次调用里完成，不额外花调用。寄出、收到会顺便改「📮 寄送」，剧情日期往前走了也会跟上；这些都可以自己再改。换回复、删消息时会撤回。')}
                 ${chk('memory.worldbook', '把记忆写进这个聊天的世界书', '写进聊天绑定的世界书；没绑定就自动建一本。每人每封信一条，关键词是“写信人+信”、暗号、标题和你填的关键词，按深度插入。')}
+                ${this.wiTargetHtml()}
                 ${chk('memory.compact', '省 token：世界书里的记忆写得精简一点', '每段记忆只放一句话概括、记得的一两句原话、新知道的事和信在哪，不放整段回忆。记忆本身不变，随时可以切回来。')}
                 ${this.tokenStatsHtml()}
                 ${chk('memory.noCopy', '把信交给 AI 时提一句“禁止照抄、复制信的原文，只概括内容”', '默认关。勾上以后，用暗号读信、信送到时的读信提示、重读原文的世界书条目里，都会加一句：不要把信里的段落整句整句搬进回复，用读信人的反应和自己的话转述，最多摘一两个短句。AI 老是把整封信复述一遍时可以开。')}
@@ -3696,6 +3697,23 @@ ${list}`;
         const e = this.inlineEdit;
         if (!e || e.id !== l.id || e.kind !== kind) return '';
         return kind === 'dv' ? this.deliveryFormHtml(l.id) : kind === 'where' ? this.whereFormHtml(l.id) : this.eventFormHtml(l.id);
+    }
+
+    // 设置：新记忆写进哪本世界书（每个聊天各自设）
+    wiTargetHtml() {
+        if (!this.hooks.hasChat?.()) return '';
+        const cur = this.hooks.getWiTarget?.() || '';
+        const chatBook = this.hooks.getChatBook?.() || '';
+        const names = this.hooks.worldNames?.() || [];
+        return `<div class="epi-wi-target">
+            <label>新记忆写进哪本世界书（这个聊天）
+                <input class="text_pole" id="epi-wi-target" list="epi-wi-names" value="${esc(cur)}" placeholder="空着 = 聊天绑定的那本${chatBook ? `「${esc(chatBook)}」` : ''}">
+                <datalist id="epi-wi-names">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+            </label>
+            <button class="menu_button epi-mini" data-act="wi-target-save">改用这本</button>
+            ${cur ? '<button class="menu_button epi-mini" data-act="wi-target-clear">改回聊天绑定的</button>' : ''}
+            <div class="epi-muted">以前的记忆<b>留在原来那本里</b>照常更新，不搬家；只有新整理的记忆写进新的这本。填一本没有的名字会自动新建。注意：新的这本要在酒馆的世界书设置里打开（全局选中，或绑定到角色卡），AI 才看得到；原来那本也要一直开着。</div>
+        </div>`;
     }
 
     // 阅读页底部：谁读过这封信、记得什么（会写进世界书）
@@ -4297,6 +4315,13 @@ ${list}`;
                 });
                 break;
             case 'paper-toggle': this.paperOpen = this.paperOpen === el.dataset.id ? null : el.dataset.id; this.reopenReader(el.dataset.id); break;
+            case 'wi-target-save': case 'wi-target-clear': {
+                const name = act === 'wi-target-clear' ? '' : (this.root.querySelector('#epi-wi-target')?.value || '').trim();
+                await this.hooks.setWiTarget?.(name);
+                toastr?.success(name ? `新记忆以后写进「${name}」，以前的留在原处` : `改回聊天绑定的世界书${this.hooks.getChatBook?.() ? `「${this.hooks.getChatBook()}」` : ''}`);
+                this.rerenderKeepScroll();
+                break;
+            }
             case 'export': this.hooks.exportArchive(); break;
             case 'bk-all': case 'bk-archive': case 'bk-settings': {
                 const what = act.slice(3);

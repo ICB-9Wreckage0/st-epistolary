@@ -632,6 +632,20 @@ function safeBookName(text) {
 async function memoryBook({ create = true } = {}) {
     const c = ctx();
     if (!hasChat() || typeof c.loadWorldInfo !== 'function' || typeof c.saveWorldInfo !== 'function') return null;
+    // 设置里指定了“新内容写进哪本世界书”就用它；没指定就用聊天绑定的那本
+    const target = String(chatMeta().wiTarget || '').trim();
+    if (target) {
+        let data = await c.loadWorldInfo(target).catch(() => null);
+        if (!data && create) {
+            await c.saveWorldInfo(target, { entries: {} }, true);
+            try { await c.updateWorldInfoList?.(); } catch { /* 旧版本 */ }
+            toastr.info(`建了一本世界书「${target}」，书信簿的新记忆写在这里。记得在酒馆的世界书设置里把它打开（全局或绑定角色），否则 AI 看不到。`, '🧠 书信簿', { timeOut: 9000 });
+            data = await c.loadWorldInfo(target).catch(() => null);
+        }
+        if (!data) return null;
+        data.entries = data.entries || {};
+        return { name: target, data };
+    }
     let name = c.chatMetadata?.world_info;
     if (!name && create) {
         name = safeBookName(`书信簿记忆-${chatId()}`);
@@ -795,42 +809,71 @@ async function syncWorldBookNow() {
     if (!injectOn()) {
         // 关掉了注入：书信簿写的条目先停用（打开以后恢复）
         const c = ctx();
-        const name = c.chatMetadata?.world_info;
-        const data = name ? await c.loadWorldInfo(name) : null;
-        if (!data?.entries) return false;
-        let changed = false;
-        for (const e of Object.values(data.entries)) {
-            if (typeof e.comment === 'string' && EPI_TAG.test(e.comment) && !e.disable) { e.disable = true; e.epiOff = true; changed = true; }
+        for (const name of new Set([c.chatMetadata?.world_info, chatMeta().wiTarget].filter(Boolean))) {
+            const data = await c.loadWorldInfo(name).catch(() => null);
+            if (!data?.entries) continue;
+            let changed = false;
+            for (const e of Object.values(data.entries)) {
+                if (typeof e.comment === 'string' && EPI_TAG.test(e.comment) && !e.disable) { e.disable = true; e.epiOff = true; changed = true; }
+            }
+            if (changed) { await c.saveWorldInfo(name, data, true); try { c.reloadWorldInfoEditor?.(name); } catch { /* */ } }
         }
-        if (changed) { await c.saveWorldInfo(name, data, true); try { c.reloadWorldInfoEditor?.(name); } catch { /* */ } }
         return false;
     }
     const want = desiredEntries();
     const book = await memoryBook({ create: want.length > 0 });
     if (!book) return false;
-    const { name, data } = book;
-    const existing = new Map();
-    let changed = false;
-    for (const e of Object.values(data.entries)) {
-        const m = typeof e.comment === 'string' && e.comment.match(EPI_TAG);
-        if (m) existing.set(m[1], e);
-        else if (typeof e.comment === 'string' && e.comment.startsWith('书信簿｜')) { delete data.entries[e.uid]; changed = true; } // v0.21 的旧格式
+    const target = book.name;
+    // 以前写进别的世界书的条目留在原来那本里（换了写入的世界书也不搬家），只有新的写进现在这本
+    const books = new Map([[target, book.data]]);
+    for (const w of want) for (const m of w.memories) {
+        if (m.wiBook && !books.has(m.wiBook)) {
+            const d = await ctx().loadWorldInfo(m.wiBook).catch(() => null);
+            books.set(m.wiBook, d ? (d.entries = d.entries || {}, d) : null);
+        }
     }
-    const keep = new Set();
+    // 每本里书信簿已有的条目
+    const existing = new Map(); // tag → { name, e }
+    const changedBooks = new Set();
+    for (const [name, data] of books) {
+        if (!data) continue;
+        for (const e of Object.values(data.entries)) {
+            const m = typeof e.comment === 'string' && e.comment.match(EPI_TAG);
+            if (m) { if (!existing.has(m[1]) || name !== target) existing.set(m[1], { name, e }); }
+            else if (name === target && typeof e.comment === 'string' && e.comment.startsWith('书信簿｜')) { delete data.entries[e.uid]; changedBooks.add(name); } // v0.21 的旧格式
+        }
+    }
+    const keep = new Map(); // name → Set(tag)
     for (const w of want) {
-        keep.add(w.tag);
-        const old = existing.get(w.tag) || null;
+        // 放哪本：已经在某本里就留在那本；否则看记忆以前写在哪本（那本还在的话）；都没有就写进现在这本
+        const had = existing.get(w.tag);
+        const memBook = w.memories.map(m => m.wiBook).find(n => n && books.get(n));
+        const name = had ? had.name : memBook || target;
+        const data = books.get(name);
+        if (!keep.has(name)) keep.set(name, new Set());
+        keep.get(name).add(w.tag);
+        const old = had && had.name === name ? had.e : null;
         const uid = old ? old.uid : freeUid(data);
         const e = wiEntry(uid, w, old);
-        if (!old || JSON.stringify(old) !== JSON.stringify(e)) { data.entries[uid] = e; changed = true; }
+        if (!old || JSON.stringify(old) !== JSON.stringify(e)) { data.entries[uid] = e; changedBooks.add(name); }
         for (const m of w.memories) { if (m.wiUid !== uid || m.wiBook !== name) { m.wiUid = uid; m.wiBook = name; store.save(); } }
     }
-    for (const [tag, e] of existing) if (!keep.has(tag)) { delete data.entries[e.uid]; changed = true; }
-    if (changed) {
-        await ctx().saveWorldInfo(name, data, true);
+    // 过时的条目：现在这本里照旧删；以前那几本里，只删这个聊天的记忆已经不要了的（别的聊天写的不碰）
+    const mineTags = new Set(want.map(w => w.tag));
+    for (const [name, data] of books) {
+        if (!data) continue;
+        const k = keep.get(name) || new Set();
+        for (const e of Object.values(data.entries)) {
+            const m = typeof e.comment === 'string' && e.comment.match(EPI_TAG);
+            if (!m || k.has(m[1])) continue;
+            if (name === target || mineTags.has(m[1])) { delete data.entries[e.uid]; changedBooks.add(name); }
+        }
+    }
+    for (const name of changedBooks) {
+        await ctx().saveWorldInfo(name, books.get(name), true);
         try { ctx().reloadWorldInfoEditor?.(name); } catch { /* 编辑器没开 */ }
     }
-    return name;
+    return target;
 }
 
 // 那一层现在显示的是第几个回复
@@ -2581,7 +2624,7 @@ function downloadText(name, text) {
 
 // 一键备份：what = 'all'（信件 + 设置）| 'archive'（只要信件）| 'settings'（只要设置）
 function exportBackup(what = 'all', { includeKey = false } = {}) {
-    const pack = buildBackup({ archive: store.archive, settings: settings(), what, includeKey, version: '0.60.2' });
+    const pack = buildBackup({ archive: store.archive, settings: settings(), what, includeKey, version: '0.61.0' });
     downloadText(backupFileName(what), JSON.stringify(pack, null, 2));
     return pack;
 }
@@ -2796,7 +2839,15 @@ jQuery(async () => {
         },
         getLastStatusFloor: () => (hasChat() ? chatMeta().lastStatusFloor ?? null : null),
         syncWorldBook,
-        getMemoryBook: () => (hasChat() ? ctx().chatMetadata?.world_info || '' : ''),
+        getMemoryBook: () => (hasChat() ? String(chatMeta().wiTarget || '').trim() || ctx().chatMetadata?.world_info || '' : ''),
+        getChatBook: () => (hasChat() ? ctx().chatMetadata?.world_info || '' : ''),
+        getWiTarget: () => (hasChat() ? chatMeta().wiTarget || '' : ''),
+        setWiTarget: async name => { if (!hasChat()) return; chatMeta().wiTarget = String(name || '').trim(); saveMeta(); await syncWorldBook(); },
+        worldNames: () => {
+            const c = ctx();
+            const list = c.worldNames || globalThis.world_names || [...document.querySelectorAll('#world_editor_select option, #world_info option')].map(o => o.textContent.trim());
+            return [...new Set(list.filter(n => n && !/^-+|^—|选择|select/i.test(n)))];
+        },
         deliverNow,
         inferStoryDate,
         exportArchive,
